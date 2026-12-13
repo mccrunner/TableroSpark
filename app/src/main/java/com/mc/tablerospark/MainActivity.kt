@@ -39,12 +39,15 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.delay
+
+enum class Fase { INTRO, SALUDO, HOME }
 
 class MainActivity : ComponentActivity() {
 
     companion object {
-        // Se reinicia cuando el radio arranca: la animación sale una vez por encendido.
-        var introYaSeVio = false
+        // Se reinicia cuando el radio arranca: la bienvenida sale una vez por encendido.
+        var bienvenidaVista = false
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,24 +55,27 @@ class MainActivity : ComponentActivity() {
         ocultarBarras()
 
         setContent {
-            var mostrarIntro by remember { mutableStateOf(!introYaSeVio) }
+            // INTRO (animación MC) → SALUDO ("Hola Martín") → HOME (vidrio)
+            var fase by remember { mutableStateOf(if (bienvenidaVista) Fase.HOME else Fase.INTRO) }
 
             // Un launcher no se cierra con el botón Atrás.
             BackHandler { }
 
-            // Fundido suave entre la animación y el Home.
+            // Fundido suave entre cada fase.
             Crossfade(
-                targetState = mostrarIntro,
+                targetState = fase,
                 animationSpec = tween(durationMillis = 800),
-                label = "inicio"
-            ) { enIntro ->
-                if (enIntro) {
-                    IntroMC(alTerminar = {
-                        introYaSeVio = true
-                        mostrarIntro = false
+                label = "fases"
+            ) { actual ->
+                when (actual) {
+                    Fase.INTRO -> IntroMC(alTerminar = { if (fase == Fase.INTRO) fase = Fase.SALUDO })
+                    Fase.SALUDO -> PantallaSaludo(alTerminar = {
+                        if (fase == Fase.SALUDO) {
+                            bienvenidaVista = true
+                            fase = Fase.HOME
+                        }
                     })
-                } else {
-                    HomeProvisional()
+                    Fase.HOME -> HomeGlass()
                 }
             }
         }
@@ -113,22 +119,23 @@ fun IntroMC(alTerminar: () -> Unit) {
     }
 }
 
-// Home temporal: en el paso 2 lo cambiamos por el diseño Liquid Glass.
+// Pantalla negra con "Hola Martín" escribiéndose; al terminar pasa al Home.
 @Composable
-fun HomeProvisional() {
+fun PantallaSaludo(alTerminar: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF07070B)),
+            .background(Color(0xFF07070B))
+            .clickable { alTerminar() },
         contentAlignment = Alignment.Center
     ) {
-        SaludoEscrito(texto = "Hola Martín", modifier = Modifier.fillMaxSize())
+        SaludoEscrito(texto = "Hola Martín", modifier = Modifier.fillMaxSize(), alTerminar = alTerminar)
     }
 }
 
 // "Hola Martín" que se va escribiendo solo, letra por letra, y luego se rellena.
 @Composable
-fun SaludoEscrito(texto: String, modifier: Modifier = Modifier) {
+fun SaludoEscrito(texto: String, modifier: Modifier = Modifier, alTerminar: () -> Unit = {}) {
     val contexto = LocalContext.current
     val fuente = remember { ResourcesCompat.getFont(contexto, R.font.pinyon_script) }
 
@@ -140,6 +147,8 @@ fun SaludoEscrito(texto: String, modifier: Modifier = Modifier) {
     LaunchedEffect(Unit) {
         trazo.animateTo(1f, tween(durationMillis = 3200, easing = FastOutSlowInEasing))
         relleno.animateTo(1f, tween(durationMillis = 700))
+        delay(1200) // se queda un momento para que se lea
+        alTerminar()
     }
 
     Spacer(
