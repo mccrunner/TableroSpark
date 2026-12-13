@@ -1,9 +1,20 @@
 package com.mc.tablerospark
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Bundle
+import android.os.Looper
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,8 +37,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,7 +66,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.math.roundToInt
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -74,6 +94,9 @@ private const val GLIFO_PLAY = "M8 5v14l11-7z"
 private const val GLIFO_ANTERIOR = "M11 6v12L3 12zM21 6v12l-8-6z"
 private const val GLIFO_SIGUIENTE = "M13 6v12l8-6zM3 6v12l8-6z"
 private const val GLIFO_NUBE = "M17.5 19H8a5 5 0 1 1 1-9.9A6 6 0 0 1 20.5 11a4 4 0 0 1-3 8z"
+private const val GLIFO_SOL = "M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"
+private const val GLIFO_LLUVIA = "M16 13v8M8 13v8M12 15v8M20 16.6A5 5 0 0 0 18 7h-1.3A8 8 0 1 0 4 15.3"
+private const val GLIFO_TORMENTA = "M19 16.9A5 5 0 0 0 18 7h-1.3a8 8 0 1 0-11.7 8.9M13 11l-4 6h6l-4 6"
 
 // ---------- Apps del dock ----------
 private data class AppDock(
@@ -196,7 +219,7 @@ private fun FondoLuces() {
                 .align(Alignment.Center)
                 .offset(x = 118.dp, y = (-19).dp)
                 .width(420.dp)
-                .alpha(0.22f)
+                .alpha(0.10f)
         )
     }
 }
@@ -332,7 +355,7 @@ private fun TarjetaReloj(modifier: Modifier) {
         .replaceFirstChar { it.uppercase() }
     val saludo = when (ahora.get(Calendar.HOUR_OF_DAY)) {
         in 5..11 -> "Buenos días"
-        in 12..18 -> "Buenas tardes"
+        in 12..17 -> "Buenas tardes"
         else -> "Buenas noches"
     } + ", Martín"
 
@@ -352,9 +375,60 @@ private fun TarjetaReloj(modifier: Modifier) {
     }
 }
 
-// ---------- Velocímetro (en otro paso lo conectamos al GPS) ----------
+// ---------- Velocímetro con GPS ----------
+// Pide permiso de ubicación la primera vez y escucha el GPS cada segundo.
 @Composable
-private fun TarjetaVelocidad(modifier: Modifier, kmh: Int = 0) {
+private fun rememberVelocidadKmh(): Int {
+    val contexto = LocalContext.current
+    var kmh by remember { mutableIntStateOf(0) }
+    var hayPermiso by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(contexto, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                    PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val pedirPermiso = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        hayPermiso = it
+    }
+    LaunchedEffect(Unit) {
+        if (!hayPermiso) pedirPermiso.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+
+    DisposableEffect(hayPermiso) {
+        val gps = contexto.getSystemService(LocationManager::class.java)
+        // En Android 8.1 hay que escribir los 4 métodos, aunque no usemos todos.
+        val oyente = object : LocationListener {
+            override fun onLocationChanged(ubicacion: Location) {
+                kmh = if (ubicacion.hasSpeed()) (ubicacion.speed * 3.6f).roundToInt() else 0
+            }
+            @Deprecated("Requerido en Android 8.1")
+            override fun onStatusChanged(proveedor: String?, estado: Int, extras: Bundle?) {}
+            override fun onProviderEnabled(proveedor: String) {}
+            override fun onProviderDisabled(proveedor: String) { kmh = 0 }
+        }
+        if (hayPermiso && gps != null) {
+            try {
+                gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, oyente, Looper.getMainLooper())
+            } catch (e: SecurityException) {
+                // Sin permiso: el velocímetro se queda en 0.
+            } catch (e: IllegalArgumentException) {
+                // El equipo no tiene GPS.
+            }
+        }
+        onDispose { gps?.removeUpdates(oyente) }
+    }
+    return kmh
+}
+
+@Composable
+private fun TarjetaVelocidad(modifier: Modifier) {
+    val kmh = rememberVelocidadKmh()
+    // El arco se mueve suave en vez de saltar.
+    val avance by animateFloatAsState(
+        targetValue = (kmh / 120f).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 800),
+        label = "velocidad"
+    )
     Box(modifier.vidrio(32.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.size(160.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
@@ -365,7 +439,6 @@ private fun TarjetaVelocidad(modifier: Modifier, kmh: Int = 0) {
                     Color(0x29FFFFFF), startAngle = 135f, sweepAngle = 270f, useCenter = false,
                     topLeft = esquina, size = area, style = Stroke(grosor, cap = StrokeCap.Round)
                 )
-                val avance = (kmh / 120f).coerceIn(0f, 1f)
                 drawArc(
                     Color(0xFF5EE7FF), startAngle = 135f, sweepAngle = maxOf(270f * avance, 1f), useCenter = false,
                     topLeft = esquina, size = area, style = Stroke(grosor, cap = StrokeCap.Round)
@@ -379,9 +452,55 @@ private fun TarjetaVelocidad(modifier: Modifier, kmh: Int = 0) {
     }
 }
 
-// ---------- Clima (en otro paso lo conectamos a internet) ----------
+// ---------- Clima real de Pereira (Open-Meteo: gratis y sin cuenta) ----------
+private data class Clima(val temperatura: Int, val codigo: Int)
+
+private fun pedirClima(): Clima? = try {
+    val url = URL(
+        "https://api.open-meteo.com/v1/forecast?latitude=4.8133&longitude=-75.6961" +
+                "&current=temperature_2m,weather_code&timezone=America%2FBogota"
+    )
+    val conexion = url.openConnection() as HttpURLConnection
+    conexion.connectTimeout = 8000
+    conexion.readTimeout = 8000
+    val texto = conexion.inputStream.bufferedReader().use { it.readText() }
+    conexion.disconnect()
+    val actual = JSONObject(texto).getJSONObject("current")
+    Clima(actual.getDouble("temperature_2m").roundToInt(), actual.getInt("weather_code"))
+} catch (e: Exception) {
+    null // sin internet o falló: se queda el último dato
+}
+
+@Composable
+private fun rememberClima(): Clima? {
+    var clima by remember { mutableStateOf<Clima?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val nuevo = withContext(Dispatchers.IO) { pedirClima() }
+            if (nuevo != null) clima = nuevo
+            // Si falló, reintenta en 1 minuto; si funcionó, actualiza cada 15.
+            delay(if (nuevo == null) 60_000L else 15 * 60_000L)
+        }
+    }
+    return clima
+}
+
+// Traduce el código del clima a palabras e ícono.
+private fun describirClima(codigo: Int): Pair<String, String> = when (codigo) {
+    0 -> "Despejado" to GLIFO_SOL
+    1, 2 -> "Parcial" to GLIFO_NUBE
+    3 -> "Nublado" to GLIFO_NUBE
+    45, 48 -> "Niebla" to GLIFO_NUBE
+    in 51..57 -> "Llovizna" to GLIFO_LLUVIA
+    in 61..67, in 80..82 -> "Lluvia" to GLIFO_LLUVIA
+    in 95..99 -> "Tormenta" to GLIFO_TORMENTA
+    else -> "Clima" to GLIFO_NUBE
+}
+
 @Composable
 private fun TarjetaClima(modifier: Modifier) {
+    val clima = rememberClima()
+    val (descripcion, glifo) = describirClima(clima?.codigo ?: -1)
     Column(
         modifier = modifier
             .vidrio(32.dp)
@@ -389,8 +508,17 @@ private fun TarjetaClima(modifier: Modifier) {
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text("Pereira", color = Blanco, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Text("--°", color = Blanco, fontSize = 72.sp, fontWeight = FontWeight.ExtraLight, lineHeight = 76.sp)
-        Glifo(GLIFO_NUBE, 40.dp, grosor = 1.8f)
+        Text(
+            if (clima != null) "${clima.temperatura}°" else "--°",
+            color = Blanco, fontSize = 72.sp, fontWeight = FontWeight.ExtraLight, lineHeight = 76.sp
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Glifo(glifo, 28.dp, grosor = 1.8f)
+            Text(
+                if (clima != null) descripcion else "Sin conexión",
+                color = BlancoSuave, fontSize = 15.sp, fontWeight = FontWeight.Medium
+            )
+        }
     }
 }
 

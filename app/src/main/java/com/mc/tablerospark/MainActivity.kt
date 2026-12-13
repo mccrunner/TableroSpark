@@ -81,6 +81,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Android vuelve a mostrar las barras cuando se abre otra app o un aviso.
+    // Cada vez que el launcher recupera el foco, las escondemos otra vez.
+    override fun onWindowFocusChanged(tieneFoco: Boolean) {
+        super.onWindowFocusChanged(tieneFoco)
+        if (tieneFoco) ocultarBarras()
+    }
+
     // Pantalla completa: esconde la barra de arriba y la de abajo.
     private fun ocultarBarras() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
