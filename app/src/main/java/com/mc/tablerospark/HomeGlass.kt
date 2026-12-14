@@ -92,6 +92,7 @@ private const val GLIFO_AJUSTES = "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 2v3M12
 private const val GLIFO_APPS = "M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z"
 private const val GLIFO_BT = "M7 7l10 10-5 5V2l5 5L7 17"
 private const val GLIFO_PLAY = "M8 5v14l11-7z"
+private const val GLIFO_PAUSA = "M7 5h4v14H7zM13 5h4v14h-4z"
 private const val GLIFO_ANTERIOR = "M11 6v12L3 12zM21 6v12l-8-6z"
 private const val GLIFO_SIGUIENTE = "M13 6v12l8-6zM3 6v12l8-6z"
 private const val GLIFO_NUBE = "M17.5 19H8a5 5 0 1 1 1-9.9A6 6 0 0 1 20.5 11a4 4 0 0 1-3 8z"
@@ -257,9 +258,26 @@ private fun Dock(alAbrirApps: () -> Unit) {
     }
 }
 
-// ---------- Tarjeta de música (en el paso 3 la conectamos al Bluetooth) ----------
+// ---------- Tarjeta de música (lo que suene: en el carro, el Bluetooth del iPhone) ----------
 @Composable
 private fun TarjetaMusica(modifier: Modifier) {
+    val musica = rememberControlMusica()
+    val cancion = musica.estado
+    val hayCancion = cancion != null && cancion.titulo.isNotBlank()
+
+    val titulo = when {
+        !musica.hayPermiso -> "Activa la música"
+        hayCancion -> cancion!!.titulo
+        else -> "Nada sonando"
+    }
+    val subtitulo = when {
+        !musica.hayPermiso -> "Toca aquí y dale permiso a TableroSpark"
+        hayCancion -> cancion!!.artista
+        else -> "Pon música desde tu celular"
+    }
+    val avance = if (cancion != null && cancion.duracionMs > 0)
+        (cancion.posicionMs.toFloat() / cancion.duracionMs).coerceIn(0f, 1f) else 0f
+
     Column(
         modifier = modifier
             .vidrio(32.dp)
@@ -276,37 +294,63 @@ private fun TarjetaMusica(modifier: Modifier) {
             horizontalArrangement = Arrangement.spacedBy(22.dp)
         ) {
             DiscoPlateado()
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Column {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    // Sin permiso, tocar el texto abre la pantalla para darlo.
+                    modifier = if (!musica.hayPermiso) Modifier.clickable { musica.pedirPermiso() } else Modifier
+                ) {
                     Text(
-                        "Nada sonando", color = Blanco, fontSize = 34.sp, fontWeight = FontWeight.Bold,
+                        titulo, color = Blanco, fontSize = 32.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        "Pon música desde tu celular", color = BlancoSuave, fontSize = 16.sp,
+                        subtitulo, color = BlancoSuave, fontSize = 16.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(Color(0x2EFFFFFF))
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color(0x2EFFFFFF))
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(avance)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Color.White)
+                        )
+                    }
+                    if (cancion != null && cancion.duracionMs > 0) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(formatoTiempo(cancion.posicionMs), color = BlancoSuave, fontSize = 12.sp)
+                            Text(
+                                "-" + formatoTiempo(cancion.duracionMs - cancion.posicionMs),
+                                color = BlancoSuave, fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    BotonVidrio(56.dp, alTocar = {}) { Glifo(GLIFO_ANTERIOR, 22.dp, relleno = true) }
+                    BotonVidrio(56.dp, alTocar = { musica.anterior() }) { Glifo(GLIFO_ANTERIOR, 22.dp, relleno = true) }
                     Box(
                         modifier = Modifier
                             .size(70.dp)
                             .clip(CircleShape)
                             .background(Color(0xEBFFFFFF))
-                            .clickable { },
+                            .clickable { musica.playPausa() }
+                            .semantics { contentDescription = if (cancion?.sonando == true) "Pausa" else "Reproducir" },
                         contentAlignment = Alignment.Center
                     ) {
-                        Glifo(GLIFO_PLAY, 28.dp, Color(0xFF0B0B12), relleno = true)
+                        Glifo(
+                            if (cancion?.sonando == true) GLIFO_PAUSA else GLIFO_PLAY,
+                            28.dp, Color(0xFF0B0B12), relleno = true
+                        )
                     }
-                    BotonVidrio(56.dp, alTocar = {}) { Glifo(GLIFO_SIGUIENTE, 22.dp, relleno = true) }
+                    BotonVidrio(56.dp, alTocar = { musica.siguiente() }) { Glifo(GLIFO_SIGUIENTE, 22.dp, relleno = true) }
                 }
             }
         }
