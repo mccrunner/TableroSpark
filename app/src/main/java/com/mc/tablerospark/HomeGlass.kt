@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -79,8 +80,8 @@ import java.util.Calendar
 import java.util.Locale
 
 // ---------- Colores ----------
-private val Blanco = Color(0xFFF5F5F7)
-private val BlancoSuave = Color(0xB3F5F5F7) // blanco al 70 %
+internal val Blanco = Color(0xFFF5F5F7)
+internal val BlancoSuave = Color(0xB3F5F5F7) // blanco al 70 %
 
 // ---------- Íconos (dibujados con trazos, en una cuadrícula de 24x24) ----------
 private const val GLIFO_RADIO = "M4 9h16v11H4zM8 9l9-5M8 15h4M16 15h.01"
@@ -115,9 +116,8 @@ private val appsDelDock = listOf(
         // Abre los ajustes completos de Android (los que el radio escondía).
         it.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     },
-    AppDock("Apps", listOf(Color(0xFFA594FF), Color(0xFF5B3DF5)), GLIFO_APPS) {
-        Toast.makeText(it, "Muy pronto: todas tus apps", Toast.LENGTH_SHORT).show()
-    }
+    // El botón Apps lo maneja el Home directamente (abre el cajón).
+    AppDock("Apps", listOf(Color(0xFFA594FF), Color(0xFF5B3DF5)), GLIFO_APPS) { }
 )
 
 // Abre la primera app de la lista que esté instalada.
@@ -135,7 +135,7 @@ private fun abrirApp(contexto: Context, vararg paquetes: String) {
 // ---------- El efecto vidrio ----------
 // Android 8.1 no puede desenfocar en vivo, así que el vidrio es un degradado
 // translúcido con un borde brillante arriba. Sobre el fondo de luces se ve igual.
-private fun Modifier.vidrio(radio: Dp): Modifier {
+internal fun Modifier.vidrio(radio: Dp): Modifier {
     val forma = RoundedCornerShape(radio)
     return this
         .clip(forma)
@@ -153,7 +153,7 @@ private fun Modifier.vidrio(radio: Dp): Modifier {
 
 // ---------- Piezas pequeñas ----------
 @Composable
-private fun Glifo(
+internal fun Glifo(
     trazo: String,
     tamano: Dp,
     color: Color = Color.White,
@@ -226,7 +226,7 @@ private fun FondoLuces() {
 
 // ---------- Dock de la izquierda ----------
 @Composable
-private fun Dock() {
+private fun Dock(alAbrirApps: () -> Unit) {
     val contexto = LocalContext.current
     Column(
         modifier = Modifier
@@ -245,7 +245,9 @@ private fun Dock() {
                     .clip(forma)
                     .background(Brush.verticalGradient(app.degradado))
                     .border(1.dp, Brush.verticalGradient(listOf(Color(0x73FFFFFF), Color.Transparent)), forma)
-                    .clickable { app.abrir(contexto) }
+                    .clickable {
+                        if (app.glifo == GLIFO_APPS) alAbrirApps() else app.abrir(contexto)
+                    }
                     .semantics { contentDescription = app.nombre },
                 contentAlignment = Alignment.Center
             ) {
@@ -538,39 +540,48 @@ private fun TarjetaMC(modifier: Modifier) {
 // ---------- El Home completo ----------
 @Composable
 fun HomeGlass() {
+    var mostrarApps by remember { mutableStateOf(false) }
+
     Box(Modifier.fillMaxSize()) {
         FondoLuces()
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(20.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Dock()
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
+        // Fundido entre el Home y el cajón de apps.
+        Crossfade(targetState = mostrarApps, animationSpec = tween(350), label = "cajon") { enCajon ->
+            if (enCajon) {
+                CajonApps(alCerrar = { mostrarApps = false })
+            } else {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(330f),
+                        .fillMaxSize()
+                        .padding(20.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    TarjetaMusica(Modifier.weight(1.6f).fillMaxHeight())
-                    TarjetaReloj(Modifier.weight(1f).fillMaxHeight())
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(214f),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    TarjetaVelocidad(Modifier.weight(1f).fillMaxHeight())
-                    TarjetaClima(Modifier.weight(1f).fillMaxHeight())
-                    TarjetaMC(Modifier.weight(1f).fillMaxHeight())
+                    Dock(alAbrirApps = { mostrarApps = true })
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(330f),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            TarjetaMusica(Modifier.weight(1.6f).fillMaxHeight())
+                            TarjetaReloj(Modifier.weight(1f).fillMaxHeight())
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(214f),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            TarjetaVelocidad(Modifier.weight(1f).fillMaxHeight())
+                            TarjetaClima(Modifier.weight(1f).fillMaxHeight())
+                            TarjetaMC(Modifier.weight(1f).fillMaxHeight())
+                        }
+                    }
                 }
             }
         }
